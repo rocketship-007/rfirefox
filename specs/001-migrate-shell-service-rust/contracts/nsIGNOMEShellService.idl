@@ -1,0 +1,77 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
+
+#include "nsISupports.idl"
+
+[scriptable, uuid(9d0e1f2a-4b5c-6d7e-1f2a-3b4c5d6e7f8a)]
+interface nsIGNOMEShellService : nsISupports
+{
+    /**
+     * Checks if Firefox is the default browser on GNOME.
+     *
+     * @param aProtocolScheme The protocol scheme to check (e.g., "http", "https")
+     * @return true if Firefox is the default handler
+     */
+    boolean isDefaultBrowser(in ACString aProtocolScheme);
+
+    /**
+     * Sets Firefox as the default browser on GNOME.
+     * Uses xdg-settings and GSettings.
+     *
+     * @param aClaimAll Whether to claim all supported protocols
+     * @throws NS_ERROR_FAILURE if the operation fails
+     * @throws NS_ERROR_NOT_AVAILABLE if the platform doesn't support this operation
+     */
+    void setDefaultBrowser(in boolean aClaimAll);
+
+    /**
+     * Updates desktop entry actions (shown in application menu/launcher).
+     * Note: Desktop actions are static at install time; this regenerates the .desktop file.
+     *
+     * @param aActions Array of action definitions
+     * @throws NS_ERROR_FAILURE if update fails
+     */
+    void updateDesktopActions(in nsTArray<AString> aActions);
+
+    /**
+     * Registers a custom protocol handler.
+     * Updates .desktop file MimeType and X-Scheme-Handler entries.
+     *
+     * @param aProtocol The protocol scheme (e.g., "firefoxurl")
+     * @param aDescription Human-readable description
+     * @throws NS_ERROR_FAILURE if registration fails
+     */
+    void registerCustomProtocol(in AUTF8String aProtocol, in AString aDescription);
+
+    /**
+     * Unregisters a custom protocol handler.
+     *
+     * @param aProtocol The protocol scheme to unregister
+     * @throws NS_ERROR_FAILURE if unregistration fails
+     */
+    void unregisterCustomProtocol(in AUTF8String aProtocol);
+
+    /**
+     * Checks if a protocol is registered to Firefox.
+     *
+     * @param aProtocol The protocol scheme to check
+     * @return true if registered to Firefox
+     */
+    boolean isProtocolRegistered(in AUTF8String aProtocol);
+
+    /**
+     * Opens a URL in Firefox.
+     *
+     * @param aURL The URL to open
+     * @throws NS_ERROR_FAILURE if the URL cannot be opened
+     */
+    void openURL(in AUTF8String aURL);
+
+    /**
+     * Gets the path to the Firefox .desktop file.
+     *
+     * @return Path to the .desktop file
+     */
+    AString getDesktopFilePath();
+};

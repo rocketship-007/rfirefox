@@ -1,0 +1,72 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
+
+#include "nsISupports.idl"
+
+interface nsIFile;
+interface nsIURI;
+
+[scriptable, uuid(5a5f9e8c-1b2d-4c3e-8f7a-9b0c1d2e3f4a)]
+interface nsIShellService : nsISupports
+{
+    /**
+     * Checks if the application is the default handler for a given protocol.
+     *
+     * @param aProtocolScheme The protocol scheme to check (e.g., "http", "https")
+     * @param aForAllUsers Whether to check for all users (machine-wide) or current user
+     * @return true if this application is the default handler
+     */
+    boolean isDefaultBrowser(in ACString aProtocolScheme, in boolean aForAllUsers);
+
+    /**
+     * Checks if the application is the default browser for web protocols.
+     * Convenience method for HTTP/HTTPS.
+     *
+     * @param aForAllUsers Whether to check for all users (machine-wide) or current user
+     * @return true if this application is the default browser
+     */
+    boolean isDefaultBrowserForWeb(in boolean aForAllUsers);
+
+    /**
+     * Sets the application as the default browser.
+     *
+     * @param aClaimAll Whether to claim all supported protocols
+     * @param aForAllUsers Whether to set for all users (requires elevation on Windows)
+     * @throws NS_ERROR_FAILURE if the operation fails
+     * @throws NS_ERROR_NOT_AVAILABLE if the platform doesn't support this operation
+     */
+    void setDefaultBrowser(in boolean aClaimAll, in boolean aForAllUsers);
+
+    /**
+     * Registers the application as a handler for standard protocols.
+     * Called on first run and after updates.
+     *
+     * @throws NS_ERROR_FAILURE if registration fails
+     */
+    void registerDefaultProtocolHandlers();
+
+    /**
+     * Unregisters the application as a handler for standard protocols.
+     * Called on uninstall. Note: OS handles http/https unregistration when
+     * another browser becomes default; this is for custom protocol cleanup.
+     *
+     * @throws NS_ERROR_FAILURE if unregistration fails
+     */
+    void unregisterDefaultProtocolHandlers();
+
+    /**
+     * Opens a URL in the application.
+     *
+     * @param aURL The URL to open
+     * @throws NS_ERROR_FAILURE if the URL cannot be opened
+     */
+    void openURL(in AUTF8String aURL);
+
+    /**
+     * Gets the path to the application executable.
+     *
+     * @return The application executable file
+     */
+    nsIFile getApplicationFile();
+};
