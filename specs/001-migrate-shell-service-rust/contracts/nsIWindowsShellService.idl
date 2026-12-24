@@ -1,0 +1,78 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
+
+#include "nsISupports.idl"
+
+[scriptable, uuid(7b8c9d0e-2f3a-4b5c-9d0e-1f2a3b4c5d6e)]
+interface nsIWindowsShellService : nsISupports
+{
+    /**
+     * Checks if Firefox is the default browser using Windows User Choice dialog.
+     * This is the modern way to check default browser on Windows 10/11.
+     *
+     * @return true if Firefox is the default browser
+     */
+    boolean isDefaultBrowserUserChoice();
+
+    /**
+     * Shows the Windows User Choice dialog to let the user choose the default browser.
+     * This is required on Windows 10 1809+ instead of silently setting defaults.
+     *
+     * @throws NS_ERROR_NOT_AVAILABLE if User Choice dialog is not available (pre-1809)
+     * @throws NS_ERROR_FAILURE if the dialog fails to show
+     */
+    void showDefaultBrowserDialog();
+
+    /**
+     * Registers Firefox as the default browser using the modern Windows APIs.
+     * On Windows 10 1809+, this will trigger the User Choice dialog.
+     *
+     * @param aClaimAll Whether to claim all web protocols (http, https, ftp, etc.)
+     * @throws NS_ERROR_FAILURE if registration fails
+     */
+    void setDefaultBrowserModern(in boolean aClaimAll);
+
+    /**
+     * Updates the Jump List with recent/frequent tasks.
+     *
+     * @param aTasks Array of task names to add (e.g., "New Window", "New Private Window")
+     * @throws NS_ERROR_FAILURE if Jump List update fails
+     * @throws NS_ERROR_NOT_AVAILABLE if Jump Lists are not supported
+     */
+    void updateJumpList(in nsTArray<AString> aTasks);
+
+    /**
+     * Registers a custom protocol handler (e.g., firefoxurl).
+     *
+     * @param aProtocol The protocol scheme (e.g., "firefoxurl")
+     * @param aDescription Human-readable description
+     * @param aIconPath Path to icon resource
+     * @throws NS_ERROR_FAILURE if registration fails
+     */
+    void registerCustomProtocol(in AUTF8String aProtocol, in AString aDescription, in AString aIconPath);
+
+    /**
+     * Unregisters a custom protocol handler.
+     *
+     * @param aProtocol The protocol scheme to unregister
+     * @throws NS_ERROR_FAILURE if unregistration fails
+     */
+    void unregisterCustomProtocol(in AUTF8String aProtocol);
+
+    /**
+     * Checks if a protocol is registered to Firefox.
+     *
+     * @param aProtocol The protocol scheme to check
+     * @return true if registered to Firefox
+     */
+    boolean isProtocolRegistered(in AUTF8String aProtocol);
+
+    /**
+     * Sets the AppUserModelID for the current process.
+     * Required for Jump Lists and taskbar integration.
+     *
+     * @param aAppUserModelID The AppUserModelID (e.g., "Mozilla.Firefox")
+     */
+    void setAppUserModelID(in AUTF8String aAppUserModelID);
+};

@@ -1,0 +1,67 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
+
+#include "nsISupports.idl"
+
+[scriptable, uuid(8c9d0e1f-3a4b-5c6d-0e1f-2a3b4c5d6e7f)]
+interface nsIMacOSShellService : nsISupports
+{
+    /**
+     * Checks if Firefox is the default browser on macOS.
+     *
+     * @param aProtocolScheme The protocol scheme to check (e.g., "http", "https")
+     * @return true if Firefox is the default handler
+     */
+    boolean isDefaultBrowser(in ACString aProtocolScheme);
+
+    /**
+     * Sets Firefox as the default browser on macOS.
+     * This will prompt the user for confirmation via system dialog.
+     *
+     * @param aClaimAll Whether to claim all supported protocols
+     * @throws NS_ERROR_FAILURE if the operation fails or user cancels
+     * @throws NS_ERROR_NOT_AVAILABLE if the platform doesn't support this operation
+     */
+    void setDefaultBrowser(in boolean aClaimAll);
+
+    /**
+     * Updates the Dock menu with custom items.
+     *
+     * @param aItems Array of menu item definitions
+     * @throws NS_ERROR_FAILURE if Dock menu update fails
+     */
+    void updateDockMenu(in nsTArray<AString> aItems);
+
+    /**
+     * Sets the Dock badge label (e.g., unread count).
+     *
+     * @param aLabel The badge text (empty string to clear)
+     */
+    void setDockBadge(in AString aLabel);
+
+    /**
+     * Registers a custom protocol handler.
+     *
+     * @param aProtocol The protocol scheme (e.g., "firefoxurl")
+     * @param aDescription Human-readable description
+     * @throws NS_ERROR_FAILURE if registration fails
+     */
+    void registerCustomProtocol(in AUTF8String aProtocol, in AString aDescription);
+
+    /**
+     * Unregisters a custom protocol handler.
+     *
+     * @param aProtocol The protocol scheme to unregister
+     * @throws NS_ERROR_FAILURE if unregistration fails
+     */
+    void unregisterCustomProtocol(in AUTF8String aProtocol);
+
+    /**
+     * Opens a URL in Firefox.
+     *
+     * @param aURL The URL to open
+     * @throws NS_ERROR_FAILURE if the URL cannot be opened
+     */
+    void openURL(in AUTF8String aURL);
+};
