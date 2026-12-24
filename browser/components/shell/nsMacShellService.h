@@ -13,14 +13,17 @@
 
 class nsMacShellService : public nsShellService, public nsIMacShellService {
  public:
-  nsMacShellService() = default;
+  nsMacShellService();
 
-  NS_DECL_ISUPPORTS_INHERITED
+  NS_IMETHODIMP_(MozExternalRefCountType) AddRef() override;
+  NS_IMETHODIMP_(MozExternalRefCountType) Release() override;
+  NS_IMETHODIMP QueryInterface(REFNSIID aIID, void** aResult) override;
+
   NS_DECL_NSISHELLSERVICE
   NS_DECL_NSIMACSHELLSERVICE
 
  protected:
-  virtual ~nsMacShellService() = default;
+  virtual ~nsMacShellService();
 };
 
 #endif  // nsmacshellservice_h_

@@ -76,6 +76,7 @@ members = [
   "toolkit/components/taskscheduler/rust",
   "toolkit/mozapps/msixcomserver-rust",
   "toolkit/mozapps/pushnotificationhelper",
+  "browser/components/shell/rust/shell_service",
   "services/application-services/components/viaduct-necko",
   "js/src/builtin/normalizer_glue",
 ]
@@ -405,6 +406,15 @@ simdutf8 = { git = "https://github.com/hsivonen/simdutf8", rev = "9c38ac5d3761eb
 
 # objc 0.2.7 + fa7ca43b862861dd1cd000d7ad01e6e0266cda13
 objc = { git = "https://github.com/glandium/rust-objc", rev = "4de89f5aa9851ceca4d40e7ac1e2759410c04324" }
+
+# Use vendored objc2
+objc2 = { path = "third_party/rust/objc2" }
+
+# Use vendored objc2-foundation
+objc2-foundation = { path = "third_party/rust/objc2-foundation" }
+
+# Use vendored objc2-core-foundation
+objc2-core-foundation = { path = "third_party/rust/objc2-core-foundation" }
 
 # allocator-api2 + f95e3419ce41883904fcb2279b52aa35b5f04d76 + fdd92751afa7ce34408b677004b429d597e72c90
 allocator-api2 = { git = "https://github.com/glandium/allocator-api2", rev = "ad5f3d56a5a4519eff52af4ff85293431466ef5c" }

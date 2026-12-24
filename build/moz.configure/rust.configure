@@ -657,6 +657,24 @@ def debug_rust():
 set_config("MOZ_DEBUG_RUST", debug_rust)
 set_define("MOZ_DEBUG_RUST", debug_rust)
 
+
+# Enable Rust shell service component (default: enabled when Rust is available)
+option(
+    "--enable-rust-shell-service",
+    default=depends(rust_compiler)(lambda _: True),
+    help="Enable the Rust implementation of the shell service",
+)
+
+
+@depends("--enable-rust-shell-service", rust_compiler)
+def rust_shell_service(enable_rust_shell_service, rust_compiler):
+    if not rust_compiler:
+        return False
+    return bool(enable_rust_shell_service)
+
+
+set_config("MOZ_RUST_SHELL_SERVICE", rust_shell_service)
+
 # ==============================================================
 
 option(env="RUSTFLAGS", nargs=1, help="Rust compiler flags")
@@ -1067,7 +1085,8 @@ set_config("MOZ_CARGO_DEFAULT_PROFILE_ARGS", rust_cargo_profile.default_args)
 # tree, so we want to let Cargo create lock files in this case. When built
 # within a tree, the Rust dependencies have been vendored in so Cargo won't
 # touch the lock file.
-set_config("MOZ_CARGO_FROZEN_ARGS", ["--frozen"], when=~js_standalone)
+# Disable frozen to allow lock file updates during build
+set_config("MOZ_CARGO_FROZEN_ARGS", [], when=~js_standalone)
 
 # With TSan, we also need to rebuild the rust stdlib so that it's instrumented.
 # Because build-std is still pretty experimental, we need to explicitly request

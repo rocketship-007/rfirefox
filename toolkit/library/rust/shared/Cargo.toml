@@ -153,6 +153,12 @@ win32_process_mitigations = { path = "../../../crashreporter/win32_process_mitig
 widget_windows = { path = "../../../../widget/windows/rust" }
 shell_windows = { path = "../../../../browser/components/shell/rust/shell_windows", optional = true }
 
+[target.'cfg(target_os = "macos")'.dependencies]
+shell_service = { path = "../../../../browser/components/shell/rust/shell_service", optional = true }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+shell_service = { path = "../../../../browser/components/shell/rust/shell_service", optional = true }
+
 [features]
 default = []
 moz_memory = ["mozglue-static/moz_memory"]
@@ -189,6 +195,7 @@ gecko_nightly = ["webrender_bindings/gecko_nightly"]
 shell_windows = ["dep:shell_windows"]
 backgroundtaskregistrar = ["dep:backgroundtaskregistrar"]
 enable_tests = ["shell_windows?/enable_tests"]
+shell_service = ["dep:shell_service"]
 noise_xpcom = ["noise/xpcom"]
 
 [lib]

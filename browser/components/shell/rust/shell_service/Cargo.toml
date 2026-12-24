@@ -1,0 +1,97 @@
+[package]
+name = "shell_service"
+version = "0.1.0"
+edition = "2021"
+
+[features]
+default = []
+# Platform-specific features
+windows = ["dep:windows", "dep:windows-core"]
+macos = ["objc2", "objc2-foundation"]
+linux = []
+# Enable tests
+enable_tests = []
+
+[dependencies]
+# Firefox XPCOM infrastructure crates
+xpcom = { path = "../../../../../xpcom/rust/xpcom" }
+moz_task = { path = "../../../../../xpcom/rust/moz_task" }
+nsstring = { path = "../../../../../xpcom/rust/nsstring" }
+nserror = { path = "../../../../../xpcom/rust/nserror" }
+gkrust_utils = { path = "../../../../../xpcom/rust/gkrust_utils" }
+
+# Error handling
+thiserror = "1.0"
+
+# URL parsing
+url = "2.5"
+
+# Logging
+log = { version = "0.4", features = ["release_max_level_info"] }
+
+# Platform-specific external crates (optional, enabled via features)
+windows = { version = "0.62", features = [
+    "ApplicationModel",
+    "Storage",
+    "Storage_Search",
+    "UI_Shell",
+    "UI_StartScreen",
+    "Win32_Foundation",
+    "Win32_Storage_EnhancedStorage",
+    "Win32_Storage_Packaging_Appx",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Com",
+    "Win32_System_Com_StructuredStorage",
+    "Win32_System_Variant",
+    "Win32_UI_Shell",
+    "Win32_UI_Shell_Common",
+    "Win32_UI_Shell_PropertiesSystem",
+], optional = true }
+windows-core = { version = "0.62", default-features = false, optional = true }
+
+# macOS dependencies - always available on macOS via target-specific deps
+objc2 = { version = "0.6.3", optional = true }
+objc2-foundation = { version = "0.3.2", features = [
+    "std",
+    "NSError",
+    "NSProcessInfo",
+    "NSRange",
+    "NSString",
+    "NSBundle",
+    "NSURL",
+    "NSArray",
+    "NSDictionary",
+], optional = true }
+core-foundation = { version = "0.10", optional = true }
+core-foundation-sys = { version = "0.8", optional = true }
+block = { version = "0.1.6", optional = true }
+
+# For testing
+#[cfg(feature = "enable_tests")]
+mockall = { version = "0.12", optional = true }
+
+[target.'cfg(target_os = "windows")'.dependencies]
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = { version = "0.6.3", features = ["unstable-requires-macos"] }
+objc2-foundation = { version = "0.3.2", features = [
+    "std",
+    "NSError",
+    "NSProcessInfo",
+    "NSRange",
+    "NSString",
+    "NSBundle",
+    "NSURL",
+    "NSArray",
+    "NSDictionary",
+    "NSFileManager",
+] }
+core-foundation = { version = "0.10" }
+core-foundation-sys = { version = "0.8" }
+block = { version = "0.1.6" }
+
+[lib]
+crate-type = ["rlib"]
+
+[build-dependencies]
+mozbuild = "0.1"

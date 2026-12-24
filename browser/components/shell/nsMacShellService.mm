@@ -2,406 +2,274 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
 
-#include "CocoaFileUtils.h"
-#include "nsDirectoryServiceDefs.h"
-#include "nsIImageLoadingContent.h"
-#include "mozilla/dom/Document.h"
-#include "nsComponentManagerUtils.h"
-#include "nsIContent.h"
-#include "nsICookieJarSettings.h"
-#include "nsIObserverService.h"
 #include "nsMacShellService.h"
-#include "nsIProperties.h"
-#include "nsServiceManagerUtils.h"
-#include "nsShellService.h"
-#include "nsString.h"
-#include "nsURLHelper.h"
-#include "nsIDocShell.h"
-#include "nsILoadContext.h"
-#include "nsIPrefService.h"
-#include "mozilla/dom/ReferrerInfo.h"
-#include "DesktopBackgroundImage.h"
-
-#include <Carbon/Carbon.h>
-#include <CoreFoundation/CFArray.h>
-#include <CoreFoundation/CoreFoundation.h>
-#include <ApplicationServices/ApplicationServices.h>
-
-#import <AppKit/AppKit.h>
-#import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
-#import <ServiceManagement/ServiceManagement.h>
 
 #include "mozilla/ErrorResult.h"
 #include "mozilla/dom/Promise.h"
-#include "nsProxyRelease.h"
-#include "nsThreadUtils.h"
-#include "xpcpublic.h"
+#include "nsCOMPtr.h"
+#include "nsIComponentManager.h"
+#include "nsIComponentRegistrar.h"
+#include "nsIFile.h"
+#include "nsIServiceManager.h"
+#include "nsIObserverService.h"
+#include "nsString.h"
+#include "nsTArray.h"
+#include "nsURLHelper.h"
 
-using mozilla::widget::SetDesktopImage;
+#include "js/TypeDecls.h"
 
-#define NETWORK_PREFPANE "/System/Library/PreferencePanes/Network.prefPane"_ns
-#define DESKTOP_PREFPANE \
-  nsLiteralCString(      \
-      "/System/Library/PreferencePanes/DesktopScreenEffectsPref.prefPane")
+// IIDs for the interfaces we implement
+static const nsIID kISupportsIID = { 0x00000000, 0x0000, 0x0000,
+                                     { 0xc0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x46 } };
+static const nsIID kIShellServiceIID = { 0x2d1a95e4, 0x5bd8, 0x4eeb,
+                                         { 0xb0, 0xa8, 0xc1, 0x45, 0x5f, 0xd2, 0xa3, 0x57 } };
+static const nsIID kIMacShellServiceIID = { 0x6732dbda, 0x8f80, 0x4221,
+                                            { 0x84, 0x01, 0xac, 0x94, 0x32, 0x8f, 0xa5, 0x25 } };
 
-#define SAFARI_BUNDLE_IDENTIFIER "com.apple.Safari"
+// Rust FFI bridge declarations. These functions are implemented in
+// browser/components/shell/rust/shell_service/src/macos/ffi_bridge.rs and
+// handle all ShellService business logic. This C++ file is a thin XPCOM
+// adapter that converts between XPCOM types and C types for the Rust FFI.
+extern "C" {
 
-NS_IMPL_ISUPPORTS_INHERITED(nsMacShellService, nsShellService, nsIShellService,
-                            nsIMacShellService)
+// Service lifecycle
+void rust_shell_service_init();
+
+// nsIShellService methods
+uint32_t rust_is_default_browser(bool* aIsDefaultBrowser);
+uint32_t rust_set_default_browser();
+uint32_t rust_get_application_path(char** out_path);
+void rust_string_free(char* s);
+uint32_t rust_open_desktop_preferences();
+uint32_t rust_open_security_preferences(const char* pane_id);
+uint32_t rust_set_desktop_background_file(const char* file_path);
+
+// nsIMacShellService methods
+uint32_t rust_is_default_browser_for_scheme(const char* scheme, bool* aIsDefault);
+uint32_t rust_set_as_default_handler_for(const char* extOrProtocol, bool* aResult);
+uint32_t rust_is_default_handler_for(const char* extOrProtocol, bool* aResult);
+uint32_t rust_is_default_handler_a_web_browser_for(const char* extOrProtocol, bool* aResult);
+uint32_t rust_enable_launch_on_login(bool* aResult);
+uint32_t rust_disable_launch_on_login(bool* aResult);
+uint32_t rust_get_launch_on_login_enabled(bool* aResult);
+uint32_t rust_get_available_applications_for_protocol(
+    const char* protocol, uint32_t* result_count, char*** result_data);
+void rust_applications_free(char** result_data, uint32_t count);
+uint32_t rust_open_url(const char* url);
+uint32_t rust_can_set_as_default_handler(bool* aResult);
+}
+
+nsMacShellService::nsMacShellService() {
+  // Initialize the Rust shell service on first construction.
+  rust_shell_service_init();
+}
+
+nsMacShellService::~nsMacShellService() = default;
+
+NS_IMETHODIMP_(MozExternalRefCountType)
+nsMacShellService::AddRef() {
+  return nsShellService::AddRef();
+}
+
+NS_IMETHODIMP_(MozExternalRefCountType)
+nsMacShellService::Release() {
+  return nsShellService::Release();
+}
+
+NS_IMETHODIMP
+nsMacShellService::QueryInterface(REFNSIID aIID, void** aResult) {
+  if (!aResult) {
+    return NS_ERROR_INVALID_ARG;
+  }
+  *aResult = nullptr;
+
+  if (aIID.Equals(kISupportsIID)) {
+    AddRef();
+    *aResult = static_cast<nsISupports*>(static_cast<nsShellService*>(this));
+    return NS_OK;
+  }
+  if (aIID.Equals(kIShellServiceIID)) {
+    AddRef();
+    *aResult = static_cast<nsIShellService*>(this);
+    return NS_OK;
+  }
+  if (aIID.Equals(kIMacShellServiceIID)) {
+    AddRef();
+    *aResult = static_cast<nsIMacShellService*>(this);
+    return NS_OK;
+  }
+  // Delegate to base class for other interfaces (e.g. nsIToolkitShellService)
+  return nsShellService::QueryInterface(aIID, aResult);
+}
 
 NS_IMETHODIMP
 nsMacShellService::IsDefaultBrowser(bool aForAllTypes,
                                     bool* aIsDefaultBrowser) {
-  *aIsDefaultBrowser = false;
-
-  CFStringRef firefoxID = ::CFBundleGetIdentifier(::CFBundleGetMainBundle());
-  if (!firefoxID) {
-    // CFBundleGetIdentifier is expected to return nullptr only if the specified
-    // bundle doesn't have a bundle identifier in its plist. In this case, that
-    // means a failure, since our bundle does have an identifier.
-    return NS_ERROR_FAILURE;
-  }
-
-  // Get the default http handler's bundle ID (or nullptr if it has not been
-  // explicitly set)
-  CFStringRef defaultBrowserID =
-      ::LSCopyDefaultHandlerForURLScheme(CFSTR("http"));
-  if (defaultBrowserID) {
-    *aIsDefaultBrowser =
-        ::CFStringCompare(firefoxID, defaultBrowserID, 0) == kCFCompareEqualTo;
-    ::CFRelease(defaultBrowserID);
-  }
-
-  return NS_OK;
+  return static_cast<nsresult>(rust_is_default_browser(aIsDefaultBrowser));
 }
 
 NS_IMETHODIMP
 nsMacShellService::IsDefaultBrowserAsync(bool aForAllTypes, JSContext* aContext,
                                          mozilla::dom::Promise** _retval) {
-  return nsShellService::IsDefaultBrowserAsync(aForAllTypes, aContext, _retval);
+  mozilla::ErrorResult rv;
+  RefPtr<mozilla::dom::Promise> promise =
+      mozilla::dom::Promise::Create(xpc::CurrentNativeGlobal(aContext), rv);
+  if (rv.Failed()) [[unlikely]] {
+    return rv.StealNSResult();
+  }
+
+  bool isDefaultBrowser;
+  nsresult result =
+      static_cast<nsresult>(rust_is_default_browser(&isDefaultBrowser));
+  if (NS_FAILED(result)) {
+    promise->MaybeReject(result);
+  } else {
+    if (isDefaultBrowser) {
+      promise->MaybeResolve(true);
+    } else {
+      promise->MaybeResolve(false);
+    }
+  }
+
+  promise.forget(_retval);
+  return NS_OK;
 }
 
 NS_IMETHODIMP
 nsMacShellService::SetDefaultBrowser(bool aForAllUsers) {
-  // Note: We don't support aForAllUsers on Mac OS X.
-
-  if (@available(macOS 27.0, *)) {
-    // macOS 27 raises a separate prompt for each LSSetDefault* call below
-    // resulting in multiple default browser change confirmation prompts.
-    // The NSWorkspace API, which avoids this problem, is available on macOS
-    // 12+, but limit its use here to macOS 27+ for now to be conservative.
-    // We only set the default application for the http URL scheme.
-    // Empirically, that has been shown to set the default browser and the
-    // default handler for https/http schemes and html files.
-    NSURL* appURL = [[NSBundle mainBundle] bundleURL];
-    if (!appURL) {
-      return NS_ERROR_FAILURE;
-    }
-    [[NSWorkspace sharedWorkspace] setDefaultApplicationAtURL:appURL
-                                         toOpenURLsWithScheme:@"http"
-                                            completionHandler:nil];
-  } else {
-    CFStringRef firefoxID = ::CFBundleGetIdentifier(::CFBundleGetMainBundle());
-    if (!firefoxID) {
-      return NS_ERROR_FAILURE;
-    }
-
-    if (::LSSetDefaultHandlerForURLScheme(CFSTR("http"), firefoxID) != noErr) {
-      return NS_ERROR_FAILURE;
-    }
-    if (::LSSetDefaultHandlerForURLScheme(CFSTR("https"), firefoxID) != noErr) {
-      return NS_ERROR_FAILURE;
-    }
-
-    if (::LSSetDefaultRoleHandlerForContentType(kUTTypeHTML, kLSRolesAll,
-                                                firefoxID) != noErr) {
-      return NS_ERROR_FAILURE;
-    }
-  }
-
-  nsCOMPtr<nsIPrefBranch> prefs(do_GetService(NS_PREFSERVICE_CONTRACTID));
-  if (prefs) {
-    (void)prefs->SetBoolPref(PREF_CHECKDEFAULTBROWSER, true);
-    // Reset the number of times the dialog should be shown
-    // before it is silenced.
-    (void)prefs->SetIntPref(PREF_DEFAULTBROWSERCHECKCOUNT, 0);
-  }
-
-  return NS_OK;
+  return static_cast<nsresult>(rust_set_default_browser());
 }
 
 NS_IMETHODIMP
 nsMacShellService::SetDesktopBackgroundFile(nsIFile* aFile, int32_t aPosition) {
-  // Note: We don't support aPosition on OS X.
   (void)aPosition;
 
+  // Notify observers of desktop background change.
   nsCOMPtr<nsIObserverService> os(
       do_GetService("@mozilla.org/observer-service;1"));
-  if (os)
+  if (os) {
     os->NotifyObservers(nullptr, "shell:desktop-background-changed", nullptr);
+  }
 
-  SetDesktopImage(aFile);
+  // Get the file path from nsIFile.
+  nsAutoString filePath;
+  if (aFile) {
+    aFile->GetPath(filePath);
+  }
 
-  return NS_OK;
-}
+  // Convert nsAString (UTF-16) to UTF-8 C string for Rust FFI.
+  nsCString filePathUTF8;
+  CopyUTF16toUTF8(filePath, filePathUTF8);
 
-NS_IMETHODIMP
-nsMacShellService::ShowDesktopPreferences() {
-  nsCOMPtr<nsIFile> lf;
-  nsresult rv = NS_NewNativeLocalFile(DESKTOP_PREFPANE, getter_AddRefs(lf));
-  NS_ENSURE_SUCCESS(rv, rv);
-  bool exists;
-  lf->Exists(&exists);
-  if (!exists) return NS_ERROR_FILE_NOT_FOUND;
-  return lf->Launch();
+  return static_cast<nsresult>(
+      rust_set_desktop_background_file(filePathUTF8.get()));
 }
 
 NS_IMETHODIMP
 nsMacShellService::GetDesktopBackgroundColor(uint32_t* aColor) {
-  // This method and |SetDesktopBackgroundColor| has no meaning on Mac OS X.
-  // The mac desktop preferences UI uses pictures for the few solid colors it
-  // supports.
+  (void)aColor;
   return NS_ERROR_NOT_IMPLEMENTED;
 }
 
 NS_IMETHODIMP
 nsMacShellService::SetDesktopBackgroundColor(uint32_t aColor) {
-  // This method and |GetDesktopBackgroundColor| has no meaning on Mac OS X.
-  // The mac desktop preferences UI uses pictures for the few solid colors it
-  // supports.
+  (void)aColor;
   return NS_ERROR_NOT_IMPLEMENTED;
 }
 
 NS_IMETHODIMP
+nsMacShellService::ShowDesktopPreferences() {
+  return static_cast<nsresult>(rust_open_desktop_preferences());
+}
+
+NS_IMETHODIMP
 nsMacShellService::ShowSecurityPreferences(const nsACString& aPaneID) {
-  nsresult rv = NS_ERROR_NOT_AVAILABLE;
-
-  CFStringRef paneID = ::CFStringCreateWithBytes(
-      kCFAllocatorDefault, (const UInt8*)PromiseFlatCString(aPaneID).get(),
-      aPaneID.Length(), kCFStringEncodingUTF8, false);
-
-  if (paneID) {
-    CFStringRef format =
-        CFSTR("x-apple.systempreferences:com.apple.preference.security?%@");
-    if (format) {
-      CFStringRef urlStr = CFStringCreateWithFormat(kCFAllocatorDefault,
-                                                    nullptr, format, paneID);
-      if (urlStr) {
-        CFURLRef url = ::CFURLCreateWithString(nullptr, urlStr, nullptr);
-        rv = CocoaFileUtils::OpenURL(url);
-
-        ::CFRelease(urlStr);
-      }
-
-      ::CFRelease(format);
-    }
-
-    ::CFRelease(paneID);
-  }
-  return rv;
-}
-
-nsString ConvertCFStringToNSString(CFStringRef aSrc) {
-  nsString aDest;
-  auto len = ::CFStringGetLength(aSrc);
-  aDest.SetLength(len);
-  ::CFStringGetCharacters(aSrc, ::CFRangeMake(0, len),
-                          (UniChar*)aDest.BeginWriting());
-  return aDest;
-}
-
-static NSString* ToNSString(const nsAString& aStr) {
-  return [NSString
-      stringWithCharacters:reinterpret_cast<const unichar*>(aStr.BeginReading())
-                    length:aStr.Length()];
-}
-
-static bool IsFileExtension(const nsAString& aFileExtensionOrProtocol) {
-  return !aFileExtensionOrProtocol.IsEmpty() &&
-         aFileExtensionOrProtocol.First() == u'.';
-}
-
-static NSString* URLSchemeForProtocol(const nsAString& aProtocol) {
-  if (!net_IsValidScheme(NS_ConvertUTF16toUTF8(aProtocol))) {
-    return nil;
-  }
-  return ToNSString(aProtocol);
-}
-
-static NSURL* URLForProtocol(const nsAString& aProtocol) {
-  NSString* scheme = URLSchemeForProtocol(aProtocol);
-  if (!scheme) {
-    return nil;
-  }
-  return [NSURL URLWithString:[scheme stringByAppendingString:@"://"]];
-}
-
-API_AVAILABLE(macos(11.0))
-static UTType* UTTypeForFileExtension(const nsAString& aFileExtension) {
-  NSString* extension = ToNSString(aFileExtension);
-  if ([extension hasPrefix:@"."]) {
-    extension = [extension substringFromIndex:1];
-  }
-  return extension.length ? [UTType typeWithFilenameExtension:extension] : nil;
-}
-
-// The application currently registered as the default handler for the given
-// file extension (a leading ".", e.g. ".pdf") or URL scheme (e.g. "https"), or
-// nil when there is none or the lookup API is unavailable (macOS older than
-// 12).
-static NSURL* DefaultApplicationForHandler(
-    const nsAString& aFileExtensionOrProtocol) {
-  if (@available(macOS 12.0, *)) {
-    NSWorkspace* workspace = [NSWorkspace sharedWorkspace];
-    if (IsFileExtension(aFileExtensionOrProtocol)) {
-      UTType* type = UTTypeForFileExtension(aFileExtensionOrProtocol);
-      return type ? [workspace URLForApplicationToOpenContentType:type] : nil;
-    }
-    NSURL* schemeURL = URLForProtocol(aFileExtensionOrProtocol);
-    if (schemeURL) {
-      return [workspace URLForApplicationToOpenURL:schemeURL];
-    }
-  }
-  return nil;
+  nsCString paneIDCString(aPaneID);
+  return static_cast<nsresult>(
+      rust_open_security_preferences(paneIDCString.get()));
 }
 
 NS_IMETHODIMP
 nsMacShellService::GetAvailableApplicationsForProtocol(
     const nsACString& protocol, nsTArray<nsTArray<nsString>>& aHandlerPaths) {
-  class CFTypeRefAutoDeleter {
-   public:
-    explicit CFTypeRefAutoDeleter(CFTypeRef ref) : mRef(ref) {}
-    ~CFTypeRefAutoDeleter() {
-      if (mRef != nullptr) ::CFRelease(mRef);
-    }
-
-   private:
-    CFTypeRef mRef;
-  };
-
   aHandlerPaths.Clear();
-  nsCString protocolSep = protocol + "://"_ns;
-  CFStringRef cfProtocol = ::CFStringCreateWithBytes(
-      kCFAllocatorDefault, (const UInt8*)protocolSep.BeginReading(),
-      protocolSep.Length(), kCFStringEncodingUTF8, false);
-  CFTypeRefAutoDeleter cfProtocolAuto((CFTypeRef)cfProtocol);
-  if (cfProtocol == nullptr) {
-    return NS_ERROR_ILLEGAL_VALUE;
+
+  // Convert nsACString to null-terminated C string
+  nsCString protocolCString;
+  protocolCString.Append(protocol.BeginReading(), protocol.Length());
+  const char* protocolCStr = protocolCString.get();
+
+  uint32_t count = 0;
+  char** data = nullptr;
+  nsresult rv = static_cast<nsresult>(
+      rust_get_available_applications_for_protocol(
+          protocolCStr, &count, &data));
+
+  if (NS_FAILED(rv)) {
+    return rv;
   }
-  CFURLRef protocolURL =
-      ::CFURLCreateWithString(kCFAllocatorDefault, cfProtocol, nullptr);
-  CFTypeRefAutoDeleter cfProtocolURLAuto((CFTypeRef)protocolURL);
-  if (protocolURL == nullptr) {
-    return NS_ERROR_MALFORMED_URI;
+
+  if (count == 0 || !data) {
+    return NS_OK;
   }
-  CFArrayRef appURLs = ::LSCopyApplicationURLsForURL(protocolURL, kLSRolesAll);
-  CFTypeRefAutoDeleter cfAppURLsAuto((CFTypeRef)appURLs);
-  if (appURLs == nullptr) {
-    return NS_ERROR_NOT_AVAILABLE;
-  }
-  for (CFIndex i = 0; i < ::CFArrayGetCount(appURLs); i++) {
-    CFURLRef appURL = (CFURLRef)::CFArrayGetValueAtIndex(appURLs, i);
-    CFBundleRef appBundle = ::CFBundleCreate(kCFAllocatorDefault, appURL);
-    CFTypeRefAutoDeleter cfAppBundleAuto((CFTypeRef)appBundle);
-    if (appBundle == nullptr) {
+
+  // Each entry is [displayName\0, path\0]. Convert to nsTArray<nsString>.
+  for (uint32_t i = 0; i < count; i++) {
+    char* nameCStr = data[i * 2];
+    char* pathCStr = data[i * 2 + 1];
+
+    if (!nameCStr || !pathCStr) {
       continue;
     }
-    CFDictionaryRef appInfo = ::CFBundleGetInfoDictionary(appBundle);
-    if (appInfo == nullptr) {
-      continue;
-    }
-    CFStringRef displayName =
-        (CFStringRef)::CFDictionaryGetValue(appInfo, kCFBundleNameKey);
-    if (displayName == nullptr) {
-      continue;
-    }
-    CFStringRef appPath = ::CFURLGetString(appURL);
-    nsTArray<nsString> handlerPath = {ConvertCFStringToNSString(displayName),
-                                      ConvertCFStringToNSString(appPath)};
-    aHandlerPaths.AppendElement(handlerPath.Clone());
+
+    // Convert UTF-8 C strings to nsString (UTF-16)
+    nsAutoString nameString = NS_ConvertUTF8toUTF16(nameCStr);
+    nsAutoString pathString = NS_ConvertUTF8toUTF16(pathCStr);
+
+    nsTArray<nsString> handlerPath;
+    handlerPath.AppendElement(nameString);
+    handlerPath.AppendElement(pathString);
+
+    aHandlerPaths.AppendElement(std::move(handlerPath));
   }
+
+  rust_applications_free(data, count);
   return NS_OK;
 }
 
 NS_IMETHODIMP
 nsMacShellService::GetCanSetAsDefaultHandler(bool* aResult) {
-  // The NSWorkspace default-application API used below requires macOS 12.
-  if (@available(macOS 12.0, *)) {
-    *aResult = true;
-  } else {
-    *aResult = false;
-  }
-  return NS_OK;
+  return static_cast<nsresult>(rust_can_set_as_default_handler(aResult));
 }
 
 NS_IMETHODIMP
 nsMacShellService::SetAsDefaultHandlerFor(
     const nsAString& aFileExtensionOrProtocol, JSContext* aCx,
     mozilla::dom::Promise** aPromise) {
-  if (!NS_IsMainThread()) {
-    return NS_ERROR_NOT_SAME_THREAD;
-  }
-
   mozilla::ErrorResult rv;
   RefPtr<mozilla::dom::Promise> promise =
       mozilla::dom::Promise::Create(xpc::CurrentNativeGlobal(aCx), rv);
-  if (MOZ_UNLIKELY(rv.Failed())) {
+  if (rv.Failed()) [[unlikely]] {
     return rv.StealNSResult();
   }
 
-  if (@available(macOS 12.0, *)) {
-    NSURL* appURL = [[NSBundle mainBundle] bundleURL];
-    if (appURL) {
-      // NSWorkspace invokes the completion handler after any user-consent
-      // prompt resolves, possibly off the main thread. nsMainThreadPtrHolder
-      // guarantees the Promise is only touched and released on the main thread.
-      // As with other macOS consent prompts resolved from an OS callback (e.g.
-      // nsCocoaUtils::RequestCapturePermission), there is no timeout: if the OS
-      // never invokes the handler the promise simply stays pending.
-      auto promiseHolder =
-          MakeRefPtr<nsMainThreadPtrHolder<mozilla::dom::Promise>>(
-              "nsMacShellService::SetAsDefaultHandlerFor promise", promise);
+  // Convert nsAString (UTF-16) to UTF-8 C string for Rust FFI.
+  nsCString extOrProtocolCString;
+  CopyUTF16toUTF8(aFileExtensionOrProtocol, extOrProtocolCString);
 
-      // A nil error means the change was applied (the user accepted any consent
-      // prompt). This follows the NSWorkspace completion-handler convention
-      // used elsewhere in the tree (e.g. nsMacWebAppUtils::TrashApp) and avoids
-      // depending on the new default being immediately observable.
-      void (^completionHandler)(NSError* _Nullable) =
-          ^(NSError* _Nullable error) {
-            NS_DispatchToMainThread(NS_NewRunnableFunction(
-                "nsMacShellService::SetAsDefaultHandlerFor completion",
-                [succeeded = (error == nil), promiseHolder] {
-                  promiseHolder->get()->MaybeResolve(succeeded);
-                }));
-          };
+  bool result = false;
+  nsresult rv2 = static_cast<nsresult>(
+      rust_set_as_default_handler_for(
+          extOrProtocolCString.get(), &result));
 
-      NSWorkspace* workspace = [NSWorkspace sharedWorkspace];
-      if (IsFileExtension(aFileExtensionOrProtocol)) {
-        UTType* type = UTTypeForFileExtension(aFileExtensionOrProtocol);
-        if (type) {
-          [workspace setDefaultApplicationAtURL:appURL
-                              toOpenContentType:type
-                              completionHandler:completionHandler];
-        } else {
-          promise->MaybeResolve(false);
-        }
-      } else {
-        NSString* scheme = URLSchemeForProtocol(aFileExtensionOrProtocol);
-        if (scheme) {
-          [workspace setDefaultApplicationAtURL:appURL
-                           toOpenURLsWithScheme:scheme
-                              completionHandler:completionHandler];
-        } else {
-          promise->MaybeResolve(false);
-        }
-      }
+  if (NS_FAILED(rv2)) {
+    promise->MaybeReject(rv2);
+  } else {
+    if (result) {
+      promise->MaybeResolve(true);
     } else {
-      // Couldn't resolve our own bundle URL; treat as failure.
       promise->MaybeResolve(false);
     }
-  } else {
-    // Unsupported on macOS older than 12.
-    promise->MaybeResolve(false);
   }
 
   promise.forget(aPromise);
@@ -411,165 +279,33 @@ nsMacShellService::SetAsDefaultHandlerFor(
 NS_IMETHODIMP
 nsMacShellService::IsDefaultHandlerFor(
     const nsAString& aFileExtensionOrProtocol, bool* aResult) {
-  NSURL* selfURL = [[NSBundle mainBundle] bundleURL];
-  NSURL* defaultApp = DefaultApplicationForHandler(aFileExtensionOrProtocol);
-  *aResult = selfURL && defaultApp && [defaultApp isEqual:selfURL];
-  return NS_OK;
+  nsCString extOrProtocolCString;
+  CopyUTF16toUTF8(aFileExtensionOrProtocol, extOrProtocolCString);
+  return static_cast<nsresult>(
+      rust_is_default_handler_for(extOrProtocolCString.get(), aResult));
 }
 
 NS_IMETHODIMP
 nsMacShellService::IsDefaultHandlerAWebBrowserFor(
     const nsAString& aFileExtensionOrProtocol, bool* aResult) {
-  *aResult = false;
-
-  if (@available(macOS 12.0, *)) {
-    // The application currently registered as the default handler.
-    NSURL* handlerApp = DefaultApplicationForHandler(aFileExtensionOrProtocol);
-    if (!handlerApp) {
-      return NS_OK;
-    }
-
-    // The handler is a web browser if and only if it is among the applications
-    // registered to open "https" URLs. This avoids hardcoding a list of known
-    // browser identifiers.
-    NSArray<NSURL*>* browsers = [[NSWorkspace sharedWorkspace]
-        URLsForApplicationsToOpenURL:
-            [NSURL URLWithString:@"https://example.com/"]];
-    for (NSURL* browser in browsers) {
-      if ([browser isEqual:handlerApp]) {
-        *aResult = true;
-        break;
-      }
-    }
-  }
-
-  return NS_OK;
-}
-
-// For OS versions >= 13.0 we use the newest available API (SMAppService)
-// but for earlier OS versions we use the old LSSharedFileList API which was
-// deprecated in 10.11 but was still working up to version 12 (indeed it
-// still works in 26.0). The API that wasn't deprecated between 10.11 and 12
-// is much more complex and requires a helper application so using this older
-// API felt like an ok trade off for versions before 13.
-static bool EnableLaunchOnLoginBefore13() {
-  LSSharedFileListRef loginItemsListRef = LSSharedFileListCreate(
-      nullptr, kLSSharedFileListSessionLoginItems, nullptr);
-  if (!loginItemsListRef) {
-    return false;
-  }
-  NSURL* bundleURL = [[NSBundle mainBundle] bundleURL];
-
-  LSSharedFileListItemRef itemRef;
-  itemRef = LSSharedFileListInsertItemURL(
-      loginItemsListRef, kLSSharedFileListItemLast, nullptr, nullptr,
-      (__bridge CFURLRef)bundleURL, nullptr, nullptr);
-
-  CFRelease(loginItemsListRef);
-
-  if (itemRef) {
-    CFRelease(itemRef);
-  } else {
-    return false;
-  }
-
-  return true;
+  nsCString extOrProtocolCString;
+  CopyUTF16toUTF8(aFileExtensionOrProtocol, extOrProtocolCString);
+  return static_cast<nsresult>(
+      rust_is_default_handler_a_web_browser_for(
+          extOrProtocolCString.get(), aResult));
 }
 
 NS_IMETHODIMP
 nsMacShellService::EnableLaunchOnLogin(bool* aResult) {
-  if (@available(macOS 13.0, *)) {
-    *aResult = [[SMAppService mainAppService] registerAndReturnError:nil];
-  } else {
-    *aResult = EnableLaunchOnLoginBefore13();
-  }
-
-  return NS_OK;
-}
-
-#define kLSSharesFileListEmptyOptions 0
-
-/**
- *
- * Find the bundle in the Login Items shared file list and
- * maybe remove it. Returns true if it was found (and removed).
- *
- * @param {bool} alsoRemove - Whether the item should be removed
- * when it is found.
- *
- * @returns {bool}
- *          Whether item was found in the Login Items.
- */
-static bool FindAndMaybeRemoveBundleBefore13(bool aAlsoRemove) {
-  LSSharedFileListRef loginItemsListRef = LSSharedFileListCreate(
-      nullptr, kLSSharedFileListSessionLoginItems, nullptr);
-  if (!loginItemsListRef) {
-    return false;
-  }
-
-  CFArrayRef snapshot =
-      LSSharedFileListCopySnapshot(loginItemsListRef, nullptr);
-  if (!snapshot) {
-    CFRelease(loginItemsListRef);
-    return false;
-  }
-
-  NSArray* loginItems = (NSArray*)snapshot;
-  NSURL* bundleURL = [[NSBundle mainBundle] bundleURL];
-
-  bool found = false;
-
-  for (id item in loginItems) {
-    // itemRef doesn't need released as it is owned by snapshot
-    LSSharedFileListItemRef itemRef = (LSSharedFileListItemRef)item;
-    CFURLRef itemURLRef;
-
-    itemURLRef = LSSharedFileListItemCopyResolvedURL(
-        itemRef, kLSSharesFileListEmptyOptions, nullptr);
-    if (!itemURLRef) {
-      continue;
-    }
-
-    NSURL* itemURL = (NSURL*)itemURLRef;
-
-    if ([itemURL isEqual:bundleURL]) {
-      if (aAlsoRemove) {
-        LSSharedFileListItemRemove(loginItemsListRef, itemRef);
-      }
-
-      found = true;
-    }
-
-    CFRelease(itemURLRef);
-
-    if (found) {
-      break;
-    }
-  }
-
-  CFRelease(snapshot);
-  CFRelease(loginItemsListRef);
-
-  return found;
+  return static_cast<nsresult>(rust_enable_launch_on_login(aResult));
 }
 
 NS_IMETHODIMP
 nsMacShellService::DisableLaunchOnLogin(bool* aResult) {
-  if (@available(macOS 13.0, *)) {
-    *aResult = [[SMAppService mainAppService] unregisterAndReturnError:nil];
-  } else {
-    *aResult = FindAndMaybeRemoveBundleBefore13(true);
-  }
-  return NS_OK;
+  return static_cast<nsresult>(rust_disable_launch_on_login(aResult));
 }
 
 NS_IMETHODIMP
 nsMacShellService::GetLaunchOnLoginEnabled(bool* aResult) {
-  if (@available(macOS 13.0, *)) {
-    SMAppServiceStatus status = [[SMAppService mainAppService] status];
-    *aResult = (status == SMAppServiceStatusEnabled);
-  } else {
-    *aResult = FindAndMaybeRemoveBundleBefore13(false);
-  }
-  return NS_OK;
+  return static_cast<nsresult>(rust_get_launch_on_login_enabled(aResult));
 }

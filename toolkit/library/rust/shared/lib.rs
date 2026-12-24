@@ -143,6 +143,8 @@ extern crate midir_impl;
 extern crate backgroundtaskregistrar;
 #[cfg(all(target_os = "windows", feature = "shell_windows"))]
 extern crate shell_windows;
+#[cfg(all(any(target_os = "macos", target_os = "linux"), feature = "shell_service"))]
+extern crate shell_service;
 #[cfg(target_os = "windows")]
 extern crate widget_windows;
 #[cfg(target_os = "windows")]
